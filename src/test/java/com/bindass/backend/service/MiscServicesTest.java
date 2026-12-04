@@ -101,7 +101,7 @@ class MiscServicesTest {
         when(userRepository.findByEmailIgnoreCase("me@x.com")).thenReturn(Optional.of(User.builder().id("u1").build()));
         when(reviewRepository.existsByUserIdAndProductId("u1", "p1")).thenReturn(false);
         when(orderRepository.findByUserIdOrderByCreatedAtDesc(eq("u1"), any(Pageable.class))).thenReturn(new PageImpl<>(java.util.Arrays.asList(orders)));
-        when(reviewRepository.save(any(Review.class))).thenAnswer(i -> i.getArgument(0));
+        when(reviewRepository.insert(any(Review.class))).thenAnswer(i -> i.getArgument(0));
         when(reviewRepository.findByProductIdOrderByCreatedAtDesc("p1")).thenReturn(List.of());
         ReviewRequest req = new ReviewRequest();
         req.setRating(5); req.setTitle("<b>Great</b>"); req.setComment("<script>alert(1)</script>nice");

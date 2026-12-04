@@ -18,8 +18,11 @@ public class OrderRequest {
     @Valid
     private ShippingAddressRequest shippingAddress;
 
-    @Pattern(regexp = "(?i)razorpay", message = "Unsupported payment method")
+    @Pattern(regexp = "(?i)razorpay|cod", message = "Unsupported payment method")
     private String paymentMethod = "razorpay";
+
+    @Size(max = 30, message = "That promo code isn't valid")
+    private String couponCode;
 
     // ── Inner DTOs ───────────────────────────────────────────
     @Data

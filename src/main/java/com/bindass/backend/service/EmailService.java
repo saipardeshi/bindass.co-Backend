@@ -13,6 +13,7 @@ import jakarta.mail.internet.MimeMessage;
 import java.util.stream.Collectors;
 
 @Service
+@org.springframework.scheduling.annotation.Async // callers never wait on SMTP; failures are logged
 @Slf4j
 public class EmailService {
 
@@ -24,12 +25,16 @@ public class EmailService {
     @Value("${app.email.from:}")
     private String fromEmail;
 
+    @Value("${spring.mail.username:}")
+    private String mailUsername;
+
     @Value("${app.client-url}")
     private String clientUrl;
 
     /** Returns true only when mail is properly configured */
     private boolean isMailConfigured() {
-        return mailSender != null && fromEmail != null && !fromEmail.isBlank();
+        return mailSender != null && fromEmail != null && !fromEmail.isBlank()
+                && mailUsername != null && !mailUsername.isBlank();
     }
 
     // ── Base HTML wrapper (dark BINDASS theme) ────────────────

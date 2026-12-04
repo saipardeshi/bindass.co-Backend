@@ -33,6 +33,14 @@ public class Order {
     private double subtotal;
     private double shippingCost;
     private double discount;
+    private String couponCode;
+
+    // true once stock has been taken for an order that is not (yet) paid — cash on delivery
+    private boolean stockTaken;
+
+    // "productId|size" lines that could not be taken from stock (sold out while paying): never "restored" on cancel
+    @Builder.Default
+    private List<String> unfilled = new ArrayList<>();
     private double totalAmount;
 
     @Builder.Default

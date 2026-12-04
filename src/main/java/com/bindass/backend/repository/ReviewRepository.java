@@ -24,4 +24,8 @@ public interface ReviewRepository extends MongoRepository<Review, String> {
 
     // All reviews by a user
     List<Review> findByUserId(String userId);
+
+    // home page and admin: newest first
+    List<Review> findTop20ByIsVerifiedPurchaseTrueOrderByCreatedAtDesc();
+    List<Review> findTop100ByOrderByCreatedAtDesc();
 }

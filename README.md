@@ -52,6 +52,13 @@ REST API for BINDASS, a premium unisex hoodie D2C brand. Built with Spring Boot 
 
 Behaviour: confirms a PENDING order exactly like the browser callback (same atomic claim, stock, email), so whichever arrives first wins and the other is a no-op. A payment whose amount/currency differs from the order is **not** applied and is noted in the order history. A payment that lands on an already-cancelled order is refunded automatically (`REFUND_FAILED` if the gateway refuses).
 
+## Admin, coupons and cash on delivery
+
+- **Admin dashboard:** the website's `/admin` page (orders, products, coupons, reviews). Create the first admin by setting `ADMIN_EMAIL` and `ADMIN_PASSWORD` (10+ characters, an address that is not already registered), restarting once, then removing both.
+- **Coupons:** `BINDASS10` (10% off a first order, once per customer) is created automatically; manage codes in the dashboard. Discounts are always calculated by the server. A code is redeemed when money is committed: payment verified, or a cash order placed. Cancelling the order gives the code back.
+- **Cash on delivery:** confirmed at once and stock is taken at once; marked paid when an admin marks it delivered. Limits: `COD_MAX_AMOUNT` (₹10000), `COD_MAX_OPEN_ORDERS` (3 on the way per customer), `COD_ENABLED`.
+- **Reviews:** anyone signed in can review once per product; only buyers get the "Verified buyer" badge, and only their reviews appear on the home page.
+
 ## API notes
 
 - All responses: `{ "success": bool, "message": string, "data": … }`.
