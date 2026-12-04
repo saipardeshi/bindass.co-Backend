@@ -20,6 +20,20 @@ public class ReviewController {
 
     private final ReviewService reviewService;
 
+    @GetMapping("/recent")
+    public ResponseEntity<ApiResponse<java.util.List<java.util.Map<String, Object>>>> recent() {
+        return ResponseEntity.ok(ApiResponse.ok("Recent reviews", reviewService.recent()));
+    }
+
+    // public route; a signed-in visitor also learns whether they bought / already reviewed it
+    @GetMapping("/{productId}/me")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> mine(
+            @AuthenticationPrincipal UserDetails user,
+            @PathVariable String productId) {
+        return ResponseEntity.ok(ApiResponse.ok("Review status",
+                reviewService.mine(user == null ? null : user.getUsername(), productId)));
+    }
+
     @GetMapping("/{productId}")
     public ResponseEntity<ApiResponse<List<Review>>> getReviews(
             @PathVariable String productId) {

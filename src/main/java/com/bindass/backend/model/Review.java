@@ -20,7 +20,9 @@ public class Review {
     @Id
     private String id;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore // never expose customer ids in the public review list
     private String userId;
+    private String authorName; // "Priya S."
     private String productId;
 
     private int rating;     // 1-5

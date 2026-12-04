@@ -26,4 +26,11 @@ public interface OrderRepository extends MongoRepository<Order, String> {
 
     // Count orders by status (for dashboard)
     long countByStatus(OrderStatus status);
+
+    // Coupon "first order" rule
+    boolean existsByUserIdAndPaymentStatus(String userId, com.bindass.backend.model.enums.PaymentStatus paymentStatus);
+    boolean existsByUserIdAndPaymentMethodAndStatusNot(String userId, String paymentMethod, OrderStatus status);
+
+    // Cash-on-delivery abuse limit
+    long countByUserIdAndPaymentMethodAndStatusIn(String userId, String paymentMethod, java.util.Collection<OrderStatus> statuses);
 }

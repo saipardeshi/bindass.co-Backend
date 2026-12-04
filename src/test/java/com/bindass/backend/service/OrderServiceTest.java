@@ -47,6 +47,7 @@ class OrderServiceTest {
     @Mock ProductService    productService;
     @Mock EmailService      emailService;
     @Mock MongoTemplate     mongoTemplate;
+    @Mock CouponService     couponService;
     @InjectMocks OrderService service;
 
     static final String ME = "me@x.com";
@@ -471,5 +472,166 @@ class OrderServiceTest {
         String json = note.getValue().getUpdateObject().toString();
         assertTrue(json.contains("manually"), json);
         assertFalse(json.contains("paymentStatus"), json);
+    }
+
+    // ───────────────────────── coupons + cash on delivery ─────────────────────────
+
+    private OrderRequest codRequest(String... sizes) {
+        OrderRequest r = request();
+        List<OrderRequest.OrderItemRequest> items = new ArrayList<>();
+        for (String size : sizes) {
+            OrderRequest.OrderItemRequest i = new OrderRequest.OrderItemRequest();
+            i.setProductId("p1"); i.setSize(size); i.setQuantity(1);
+            items.add(i);
+        }
+        r.setItems(items);
+        r.setPaymentMethod("cod");
+        return r;
+    }
+
+    private void stockedProduct() {
+        Product p = product(5);
+        p.setStock(new HashMap<>(Map.of("M", 5, "L", 5)));
+        when(productRepository.findById("p1")).thenReturn(Optional.of(p));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> { Order o = inv.getArgument(0); o.setId("new"); return o; });
+    }
+
+    private Order codOrder(OrderStatus st) {
+        Order o = order("C", "u1", null, st, PaymentStatus.PENDING);
+        o.setPaymentMethod("cod");
+        o.setStockTaken(true);
+        return o;
+    }
+
+    @Test
+    void onlineOrder_sendsTheDISCOUNTEDtotalToRazorpay() throws Exception {
+        stockedProduct();
+        OrderRequest r = request(1);
+        r.setCouponCode("BINDASS10");
+        when(couponService.apply(eq("BINDASS10"), eq("u1"), eq(2499.0)))
+                .thenReturn(new CouponService.Applied("BINDASS10", 249, "10% off"));
+        when(paymentService.createRazorpayOrder(anyDouble(), any())).thenReturn("rzp_new");
+        when(paymentService.getKeyId()).thenReturn("rzp_test_x");
+
+        service.createOrder(ME, r);
+
+        verify(paymentService).createRazorpayOrder(eq(2250.0), any());
+        ArgumentCaptor<Order> saved = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(saved.capture());
+        assertEquals(249.0, saved.getValue().getDiscount());
+        assertEquals("BINDASS10", saved.getValue().getCouponCode());
+        verify(couponService, never()).redeem(any(), any(), any()); // only once the money is in
+    }
+
+    @Test
+    void cod_confirmsAtOnce_takesStock_andNeverTouchesRazorpay() {
+        stockedProduct();
+        when(productService.tryDecrementStock(any(), any(), anyInt())).thenReturn(true);
+
+        Map<String, Object> out = service.createOrder(ME, codRequest("M"));
+
+        assertEquals("cod", out.get("paymentMethod"));
+        ArgumentCaptor<Order> saved = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(saved.capture());
+        assertEquals(OrderStatus.CONFIRMED, saved.getValue().getStatus());
+        assertEquals(PaymentStatus.PENDING, saved.getValue().getPaymentStatus());
+        assertTrue(saved.getValue().isStockTaken());
+        verify(productService).tryDecrementStock("p1", "M", 1);
+        verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    void cod_ifASecondLineJustSoldOut_theFirstIsGivenBack_andNothingIsSaved() {
+        stockedProduct();
+        when(productService.tryDecrementStock("p1", "M", 1)).thenReturn(true);
+        when(productService.tryDecrementStock("p1", "L", 1)).thenReturn(false);
+
+        assertThrows(BadRequestException.class, () -> service.createOrder(ME, codRequest("M", "L")));
+
+        verify(productService).incrementStock("p1", "M", 1);
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void cod_isRefusedWhileTheSameCustomersPreviousOrderIsStillBeingPlaced_andTheLockIsReleasedAfterwards() {
+        stockedProduct();
+        when(productService.tryDecrementStock(any(), any(), anyInt())).thenReturn(true);
+
+        service.createOrder(ME, codRequest("M"));
+        verify(mongoTemplate).insert(any(org.bson.Document.class), eq("locks"));
+        verify(mongoTemplate, times(2)).remove(any(Query.class), eq("locks")); // stale sweep + release
+
+        when(mongoTemplate.insert(any(org.bson.Document.class), eq("locks")))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("held"));
+        assertTrue(assertThrows(BadRequestException.class, () -> service.createOrder(ME, codRequest("M")))
+                .getMessage().contains("still being placed"));
+        verify(productService, times(1)).tryDecrementStock(any(), any(), anyInt()); // only the first order
+    }
+
+    @Test
+    void cod_limits_amount_and_openOrders() {
+        stockedProduct();
+        when(orderRepository.countByUserIdAndPaymentMethodAndStatusIn(eq("u1"), eq("cod"), any())).thenReturn(3L);
+        assertTrue(assertThrows(BadRequestException.class, () -> service.createOrder(ME, codRequest("M")))
+                .getMessage().contains("on the way"));
+
+        OrderRequest big = codRequest("M");
+        big.getItems().get(0).setQuantity(5); // 5 × 2499 > 10000
+        assertTrue(assertThrows(BadRequestException.class, () -> service.createOrder(ME, big))
+                .getMessage().contains("up to"));
+        verify(productService, never()).tryDecrementStock(any(), any(), anyInt());
+    }
+
+    @Test
+    void cod_ifTheSingleUseCodeWasJustTaken_theOrderIsUndone() {
+        stockedProduct();
+        when(productService.tryDecrementStock(any(), any(), anyInt())).thenReturn(true);
+        OrderRequest r = codRequest("M");
+        r.setCouponCode("BINDASS10");
+        when(couponService.apply(any(), any(), anyDouble())).thenReturn(new CouponService.Applied("BINDASS10", 249, "x"));
+        when(couponService.redeem("BINDASS10", "u1", "new")).thenReturn(false);
+
+        assertThrows(BadRequestException.class, () -> service.createOrder(ME, r));
+
+        verify(orderRepository).deleteById("new");
+        verify(productService).incrementStock("p1", "M", 1);
+    }
+
+    @Test
+    void cancellingACashOrder_returnsStockAndCoupon_withNoRefund() {
+        Order cod = codOrder(OrderStatus.CONFIRMED);
+        cod.setCouponCode("BINDASS10");
+        when(orderRepository.findById("C")).thenReturn(Optional.of(cod));
+        claimReturns(cod);
+
+        service.cancelOrder(ME, "C");
+
+        verify(productService).incrementStock("p1", "M", 2);
+        verify(couponService).release("C");
+        verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    void cancel_doesNotRestoreALineThatWasNeverTakenFromStock() {
+        Order paid = order("A", "u1", "rzp_A", OrderStatus.CONFIRMED, PaymentStatus.PAID);
+        paid.setUnfilled(new ArrayList<>(List.of("p1|M")));
+        when(orderRepository.findById("A")).thenReturn(Optional.of(paid));
+        claimReturns(paid);
+
+        service.cancelOrder(ME, "A");
+
+        verify(productService, never()).incrementStock(any(), any(), anyInt());
+    }
+
+    @Test
+    void admin_canShipACashOrder_andDeliveryMarksItPaid() {
+        Order cod = codOrder(OrderStatus.SHIPPED);
+        when(orderRepository.findById("C")).thenReturn(Optional.of(cod));
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        Order delivered = service.updateStatus("C", "DELIVERED", null, null, null);
+
+        assertEquals(OrderStatus.DELIVERED, delivered.getStatus());
+        assertEquals(PaymentStatus.PAID, delivered.getPaymentStatus());
     }
 }

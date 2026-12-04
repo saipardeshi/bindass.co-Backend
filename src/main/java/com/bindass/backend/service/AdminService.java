@@ -105,6 +105,21 @@ public class AdminService {
         }).toList();
     }
 
+    // ── All products, including unpublished ones ─────────────
+    public org.springframework.data.domain.Page<com.bindass.backend.model.Product> listProducts(int page, int size, String q) {
+        if (page < 0) throw new com.bindass.backend.exception.BadRequestException("page must be 0 or greater");
+        int limit = Math.max(1, Math.min(size, 100));
+        org.springframework.data.mongodb.core.query.Query query = new org.springframework.data.mongodb.core.query.Query();
+        if (q != null && !q.isBlank()) {
+            query.addCriteria(Criteria.where("name").regex(java.util.regex.Pattern.compile(
+                    java.util.regex.Pattern.quote(q.trim()), java.util.regex.Pattern.CASE_INSENSITIVE)));
+        }
+        long total = mongoTemplate.count(query, com.bindass.backend.model.Product.class);
+        query.with(PageRequest.of(page, limit, Sort.by("name").ascending()));
+        return new org.springframework.data.domain.PageImpl<>(
+                mongoTemplate.find(query, com.bindass.backend.model.Product.class), PageRequest.of(page, limit), total);
+    }
+
     // ── Toggle user role ──────────────────────────────────────
     public Map<String, Object> toggleUserRole(String callerEmail, String userId) {
         var user = userRepository.findById(userId)
